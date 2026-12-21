@@ -263,6 +263,74 @@ async function googleLogin(env: Env, req: Request) {
   return json({ token: await createSession(env, user.id), user });
 }
 
+// ---------- друзья ----------
+
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // 32 символа, без 0/O и 1/I
+
+async function friendCode(env: Env, userId: string) {
+  const code = [...crypto.getRandomValues(new Uint8Array(8))].map((b) => CODE_CHARS[b % 32]).join("");
+  await env.DB.prepare("UPDATE users SET code = ? WHERE id = ? AND code IS NULL").bind(code, userId).run();
+  const row = await env.DB.prepare("SELECT code FROM users WHERE id = ?").bind(userId).first<{ code: string }>();
+  return row!.code;
+}
+
+async function listFriends(env: Env, req: Request) {
+  const me = (await authenticate(env, req)).id;
+  const { results } = await env.DB.prepare(
+    "SELECT u.id, u.name, u.phone, u.code, f.accepted, f.to_id FROM friends f " +
+      "JOIN users u ON u.id = CASE WHEN f.from_id = ?1 THEN f.to_id ELSE f.from_id END " +
+      "WHERE f.from_id = ?1 OR f.to_id = ?1 ORDER BY f.created_at DESC",
+  )
+    .bind(me)
+    .all<{ id: string; name: string | null; phone: string | null; code: string | null; accepted: number; to_id: string }>();
+  const view = (r: (typeof results)[number]) => ({ id: r.id, label: r.name || r.phone || r.code || "Без имени" });
+  return json({
+    code: await friendCode(env, me),
+    friends: results.filter((r) => r.accepted).map(view),
+    // исходящие не отдаём, чтобы по ним нельзя было проверить, зарегистрирован ли номер
+    incoming: results.filter((r) => !r.accepted && r.to_id === me).map(view),
+  });
+}
+
+async function addFriend(env: Env, req: Request) {
+  const me = (await authenticate(env, req)).id;
+  const raw = str((await readBody(req)).to).trim();
+  const isPhone = raw.startsWith("+");
+  const value = isPhone ? "+" + raw.replace(/\D/g, "") : raw.toUpperCase();
+  if (isPhone ? !PHONE_RE.test(value) : !/^[A-Z2-9]{8}$/.test(value))
+    throw new HttpError(400, "Введите номер с + или код из 8 символов");
+  await throttle(env, `friend:${me}`, 20, 3600);
+
+  const target = await env.DB.prepare(`SELECT id FROM users WHERE ${isPhone ? "phone" : "code"} = ?`)
+    .bind(value)
+    .first<{ id: string }>();
+  if (target?.id === me) throw new HttpError(400, "Это вы сами");
+  if (target) {
+    // встречная заявка сразу принимается
+    await env.DB.prepare("UPDATE friends SET accepted = 1 WHERE from_id = ? AND to_id = ?").bind(target.id, me).run();
+    await env.DB.prepare("INSERT OR IGNORE INTO friends (from_id, to_id, created_at) VALUES (?, ?, ?)")
+      .bind(me, target.id, now())
+      .run();
+  }
+  return json({ ok: true }); // ответ одинаковый, есть такой пользователь или нет
+}
+
+async function acceptFriend(env: Env, req: Request) {
+  const me = (await authenticate(env, req)).id;
+  const id = str((await readBody(req)).id);
+  await env.DB.prepare("UPDATE friends SET accepted = 1 WHERE from_id = ? AND to_id = ?").bind(id, me).run();
+  return json({ ok: true });
+}
+
+async function removeFriend(env: Env, req: Request) {
+  const me = (await authenticate(env, req)).id;
+  const id = str((await readBody(req)).id);
+  await env.DB.prepare("DELETE FROM friends WHERE (from_id = ?1 AND to_id = ?2) OR (from_id = ?2 AND to_id = ?1)")
+    .bind(me, id)
+    .run();
+  return json({ ok: true });
+}
+
 // ---------- роутинг ----------
 
 export default {
@@ -279,6 +347,10 @@ export default {
         if (token) await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(await sha256Hex(token)).run();
         return json({ ok: true });
       }
+      if (req.method === "GET" && pathname === "/friends") return await listFriends(env, req);
+      if (req.method === "POST" && pathname === "/friends") return await addFriend(env, req);
+      if (req.method === "POST" && pathname === "/friends/accept") return await acceptFriend(env, req);
+      if (req.method === "POST" && pathname === "/friends/remove") return await removeFriend(env, req);
       return json({ error: "Не найдено" }, 404);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message }, e.status);
