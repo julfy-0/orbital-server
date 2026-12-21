@@ -4,10 +4,10 @@ compatibility_date = "2025-01-01"
 
 [vars]
 # Web client ID из Google Cloud (тот же, что GOOGLE_WEB_CLIENT_ID в Auth.kt)
-GOOGLE_WEB_CLIENT_ID = "ТВОЙ_ID.apps.googleusercontent.com"
+GOOGLE_WEB_CLIENT_ID = "383787896595-2f8o59q0q3d81oa3bp7vkgkndhhnouhl.apps.googleusercontent.com"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "orbital"
 # после `wrangler d1 create orbital` вставь сюда выданный database_id
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "93d45bf7-c4ed-4e45-99f2-c224437b610d"
