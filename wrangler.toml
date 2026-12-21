@@ -1,0 +1,13 @@
+name = "orbital-api"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Web client ID из Google Cloud (тот же, что GOOGLE_WEB_CLIENT_ID в Auth.kt)
+GOOGLE_WEB_CLIENT_ID = "ТВОЙ_ID.apps.googleusercontent.com"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "orbital"
+# после `wrangler d1 create orbital` вставь сюда выданный database_id
+database_id = "00000000-0000-0000-0000-000000000000"
